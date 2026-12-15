@@ -52,7 +52,12 @@ class OpenAIProvider(BaseProvider):
                     "function": {
                         "name": definition.name,
                         "description": definition.description,
-                        "parameters": {},
+                        "parameters": {
+                            "type": "object",
+                            "properties": {},
+                            "required": [],
+                            "additionalProperties": False,
+                        },
                     },
                 }
                 for definition in request.tools
@@ -88,12 +93,15 @@ class OpenAIProvider(BaseProvider):
             try:
                 function = raw_tool_call["function"]
                 call_id = raw_tool_call["id"]
+                call_type = raw_tool_call["type"]
                 name = function["name"]
                 raw_arguments = function["arguments"]
             except (KeyError, TypeError) as error:
                 raise ProviderError("Provider returned an invalid tool call") from error
 
             if not isinstance(call_id, str) or not call_id.strip():
+                raise ProviderError("Provider returned an invalid tool call")
+            if call_type != "function":
                 raise ProviderError("Provider returned an invalid tool call")
             if not isinstance(name, str) or not name.strip():
                 raise ProviderError("Provider returned an invalid tool call")

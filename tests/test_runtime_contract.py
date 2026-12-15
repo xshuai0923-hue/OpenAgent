@@ -6,7 +6,16 @@ from dataclasses import FrozenInstanceError
 import pytest
 
 from app.core.exceptions import ApplicationError
-from app.runtime import BaseRuntime, RuntimeError, RuntimeRequest, RuntimeResponse
+from app.prompts import PromptResolution, RuntimePromptRequest
+from app.runtime import (
+    BaseRuntime,
+    RetrievalCitation,
+    RuntimeError,
+    RuntimeHistoryMessage,
+    RuntimeRequest,
+    RuntimeResponse,
+    RuntimeRetrievalOutcome,
+)
 
 
 class DummyRuntime(BaseRuntime):
@@ -41,6 +50,38 @@ def test_runtime_request_accepts_absent_system_prompt() -> None:
     )
 
     assert request.system_prompt is None
+    assert request.history == ()
+
+
+def test_runtime_history_message_is_validated_and_frozen() -> None:
+    message = RuntimeHistoryMessage(role="user", content="prior question")
+
+    assert message.role == "user"
+    assert message.content == "prior question"
+    with pytest.raises(FrozenInstanceError):
+        message.content = "changed"
+
+    with pytest.raises(RuntimeError, match="history"):
+        RuntimeHistoryMessage(role="system", content="not allowed")  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="history"):
+        RuntimeHistoryMessage(role="assistant", content=" ")
+
+
+def test_runtime_request_preserves_immutable_history() -> None:
+    history = (
+        RuntimeHistoryMessage("user", "prior question"),
+        RuntimeHistoryMessage("assistant", "prior answer"),
+    )
+
+    request = RuntimeRequest(
+        user_prompt="current question",
+        system_prompt=None,
+        enable_rag=False,
+        enable_tools=False,
+        history=history,
+    )
+
+    assert request.history == history
 
 
 def test_runtime_response_preserves_text_and_is_frozen() -> None:
@@ -49,6 +90,37 @@ def test_runtime_response_preserves_text_and_is_frozen() -> None:
     assert response.response == "answer"
     with pytest.raises(FrozenInstanceError):
         response.response = "changed"
+
+
+def test_runtime_models_preserve_optional_execution_metadata() -> None:
+    prompt_request = RuntimePromptRequest(prompt_id="prompt-id")
+    request = RuntimeRequest(
+        user_prompt="prompt",
+        system_prompt=None,
+        enable_rag=False,
+        enable_tools=False,
+        prompt_request=prompt_request,
+    )
+    retrieval = RuntimeRetrievalOutcome(
+        performed=True,
+        outcome="matches",
+        citations=(RetrievalCitation(1, "guide.txt", 0, 0.9),),
+    )
+    response = RuntimeResponse(
+        response="answer",
+        retrieval=retrieval,
+        prompt_resolution=PromptResolution("prompt-id", 2),
+    )
+
+    assert request.prompt_request is prompt_request
+    assert response.retrieval is retrieval
+    assert response.prompt_resolution == PromptResolution("prompt-id", 2)
+
+
+@pytest.mark.parametrize("source_name", ["C:\\secret.txt", "../secret.txt", "x.pdf"])
+def test_retrieval_citation_rejects_unsafe_source_name(source_name: str) -> None:
+    with pytest.raises(RuntimeError, match="citation"):
+        RetrievalCitation(1, source_name, 0, 0.9)
 
 
 def test_base_runtime_and_run_are_abstract() -> None:

@@ -49,6 +49,7 @@ def test_retrieve_context_extracts_original_chunks() -> None:
     assert context.chunks == [first, second]
     assert context.chunks[0] is first
     assert context.chunks[1] is second
+    assert context.results == tuple(retriever.result.results)
     assert retriever.requests == [request]
     assert retriever.requests[0] is request
     assert request == RetrievalRequest(query="  original query  ", top_k=2)
@@ -62,6 +63,7 @@ def test_retrieve_context_allows_empty_results() -> None:
     )
 
     assert context.chunks == []
+    assert context.results == ()
     assert len(retriever.requests) == 1
 
 

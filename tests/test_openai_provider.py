@@ -92,7 +92,8 @@ async def test_generate_maps_tools_and_parses_tool_calls(
             b'{"model":"test-model","messages":[{"role":"user",'
             b'"content":"hello"}],"temperature":0.7,"max_tokens":1024,'
             b'"tools":[{"type":"function","function":{"name":"search",'
-            b'"description":"Search documents","parameters":{}}}]}'
+            b'"description":"Search documents","parameters":{"type":"object",'
+            b'"properties":{},"required":[],"additionalProperties":false}}}]}'
         )
         return httpx.Response(
             200,

@@ -1,19 +1,31 @@
 """Bounded tool-calling agent loop."""
 
-from app.agents.exceptions import AgentLoopError
+from app.agents.exceptions import AgentLoopError, AgentWebSearchUnavailableError
 from app.agents.models import AgentExecutionState, AgentResult
 from app.agents.state import AgentPhase
 from app.agents.state_machine import AgentStateMachine
-from app.chat.exceptions import ChatServiceError
+from app.chat.exceptions import (
+    ChatIndexRebuildInProgressError,
+    ChatIndexRebuildRequiredError,
+    ChatPromptFailureError,
+    ChatPromptNotFoundError,
+    ChatPromptUnavailableError,
+    ChatPromptValidationError,
+    ChatRetrievalUnavailableError,
+    ChatServiceError,
+)
 from app.chat.models import ChatRequest
 from app.chat.service import ChatService
+from app.context.exceptions import _ContextError
+from app.context.manager import _ContextManager
 from app.conversation import Conversation, ToolMessage
 from app.providers.exceptions import ProviderError
 from app.providers.models import Message
 from app.session.exceptions import SessionError
 from app.session.models import Session
 from app.session.service import SessionService
-from app.tools.exceptions import ToolError
+from app.search.models import SearchResult, WebSearchEvidence
+from app.tools.exceptions import ToolError, WebSearchToolUnavailableError
 from app.tools.executor import ToolExecutor
 from app.tools.models import ToolDefinition
 
@@ -30,6 +42,7 @@ class AgentLoop:
         *,
         session_service: SessionService | None = None,
         session_id: str | None = None,
+        _context_manager: _ContextManager | None = None,
     ) -> None:
         """Store external dependencies and validate the provider call limit."""
         if max_iterations <= 0:
@@ -46,10 +59,11 @@ class AgentLoop:
         self._max_iterations = max_iterations
         self._session_service = session_service
         self._session_id = session_id
+        self._context_manager = _context_manager
 
     async def run(self, request: ChatRequest) -> AgentResult:
         """Run chat and tools until a final answer or the call limit."""
-        self._state_machine = AgentStateMachine(
+        state_machine = AgentStateMachine(
             AgentExecutionState(
                 phase=AgentPhase.INIT,
                 messages=(),
@@ -68,27 +82,61 @@ class AgentLoop:
                 session_messages = session.messages
 
             try:
-                initial_messages = await self._chat_service.build_messages(request)
+                prepared = await self._chat_service.prepare(request)
+            except (
+                ChatIndexRebuildInProgressError,
+                ChatIndexRebuildRequiredError,
+                ChatPromptFailureError,
+                ChatPromptNotFoundError,
+                ChatPromptUnavailableError,
+                ChatPromptValidationError,
+                ChatRetrievalUnavailableError,
+            ):
+                raise
             except ChatServiceError as error:
                 raise AgentLoopError("Agent message construction failed") from error
 
-            conversation = Conversation(
-                messages=session_messages + tuple(initial_messages)
-            )
-            self._state_machine.transition(
+            conversation = Conversation(messages=session_messages + prepared.messages)
+            state_machine.transition(
                 AgentPhase.THINKING,
                 messages=tuple(conversation.to_provider_messages()),
             )
+            calculator_calls = 0
+            web_search_calls = 0
+            web_search_performed = False
+            web_search_sources: list[SearchResult] = []
+            web_search_source_urls: set[str] = set()
             for _ in range(self._max_iterations):
+                tools_for_iteration = tuple(
+                    definition
+                    for definition in self._tools
+                    if not (definition.name == "calculate" and calculator_calls >= 3)
+                    and not (
+                        definition.name == "search_public_web"
+                        and web_search_calls >= 2
+                    )
+                )
+                provider_input = conversation.to_provider_messages()
+                if self._context_manager is not None:
+                    try:
+                        context_window = self._context_manager.select(
+                            tuple(provider_input),
+                            tools=tools_for_iteration,
+                        )
+                    except _ContextError as error:
+                        raise AgentLoopError(
+                            "Agent context selection failed"
+                        ) from error
+                    provider_input = list(context_window.messages)
                 try:
                     generation = await self._chat_service.chat_messages(
-                        conversation.to_provider_messages(),
-                        tools=self._tools,
+                        provider_input,
+                        tools=tools_for_iteration,
                     )
                 except ChatServiceError as error:
                     raise AgentLoopError("Agent chat failed") from error
 
-                iteration = self._state_machine.state.iteration + 1
+                iteration = state_machine.state.iteration + 1
                 try:
                     assistant_message = Message(
                         role="assistant",
@@ -117,7 +165,7 @@ class AgentLoop:
                             raise AgentLoopError(
                                 "Agent session saving failed"
                             ) from error
-                    self._state_machine.transition(
+                    state_machine.transition(
                         AgentPhase.FINISHED,
                         messages=provider_messages,
                         iteration=iteration,
@@ -125,10 +173,20 @@ class AgentLoop:
                     return AgentResult(
                         response=generation.text,
                         messages=provider_messages,
-                        final_state=self._state_machine.state,
+                        final_state=state_machine.state,
+                        rag_context=prepared.rag_context,
+                        prompt_resolution=prepared.prompt_resolution,
+                        web_search=(
+                            WebSearchEvidence(
+                                performed=True,
+                                sources=tuple(web_search_sources),
+                            )
+                            if web_search_performed
+                            else None
+                        ),
                     )
 
-                self._state_machine.transition(
+                state_machine.transition(
                     AgentPhase.TOOL_EXECUTION,
                     messages=provider_messages,
                     iteration=iteration,
@@ -137,11 +195,33 @@ class AgentLoop:
                 for tool_call in generation.tool_calls:
                     if not tool_call.call_id.strip():
                         raise AgentLoopError("Tool call ID must not be empty")
-                    try:
-                        result = await self._tool_executor.execute(tool_call)
-                        content = result.content
-                    except ToolError as error:
-                        content = str(error).strip() or "Tool execution failed"
+                    if tool_call.tool_name == "calculate":
+                        calculator_calls += 1
+                    if tool_call.tool_name == "search_public_web":
+                        web_search_calls += 1
+                    if tool_call.tool_name == "calculate" and calculator_calls > 3:
+                        content = "Calculator call limit exceeded"
+                    elif (
+                        tool_call.tool_name == "search_public_web"
+                        and web_search_calls > 2
+                    ):
+                        content = "Web search call limit exceeded"
+                    else:
+                        try:
+                            result = await self._tool_executor.execute(tool_call)
+                            content = result.content
+                            if result.web_search is not None:
+                                web_search_performed = True
+                                for source in result.web_search.sources:
+                                    if source.url not in web_search_source_urls:
+                                        web_search_source_urls.add(source.url)
+                                        web_search_sources.append(source)
+                        except WebSearchToolUnavailableError as error:
+                            raise AgentWebSearchUnavailableError(
+                                "Web search unavailable"
+                            ) from error
+                        except ToolError as error:
+                            content = str(error).strip() or "Tool execution failed"
                     tool_messages.append(
                         ToolMessage(
                             content=content,
@@ -152,17 +232,17 @@ class AgentLoop:
                 conversation = Conversation(
                     messages=conversation.messages + tuple(tool_messages)
                 )
-                self._state_machine.transition(
+                state_machine.transition(
                     AgentPhase.OBSERVATION,
                     messages=tuple(conversation.to_provider_messages()),
                 )
-                self._state_machine.transition(AgentPhase.THINKING)
+                state_machine.transition(AgentPhase.THINKING)
 
             raise AgentLoopError("Agent exceeded maximum provider calls")
         except Exception:
-            if self._state_machine.state.phase not in {
+            if state_machine.state.phase not in {
                 AgentPhase.FINISHED,
                 AgentPhase.FAILED,
             }:
-                self._state_machine.transition(AgentPhase.FAILED)
+                state_machine.transition(AgentPhase.FAILED)
             raise

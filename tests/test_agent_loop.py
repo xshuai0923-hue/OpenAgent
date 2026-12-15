@@ -12,9 +12,13 @@ from app.agents import (
     AgentResult,
     AgentStateMachine,
 )
-from app.chat import ChatRequest, ChatService
+from app.agents.exceptions import AgentWebSearchUnavailableError
+from app.chat import ChatRequest, ChatService, ChatServiceError
+from app.chat.models import PreparedChat
 from app.providers import GenerationResponse
 from app.providers.models import Message
+from app.search import SearchResult as WebSearchResult
+from app.search import WebSearchEvidence
 from app.session import (
     InMemorySessionStore,
     Session,
@@ -27,6 +31,7 @@ from app.tools import (
     ToolError,
     ToolExecutor,
     ToolResult,
+    WebSearchToolUnavailableError,
 )
 
 
@@ -39,13 +44,13 @@ class RecordingChatService(ChatService):
         self.message_calls: list[tuple[list[Message], tuple[ToolDefinition, ...]]] = []
         self.close_count = 0
 
-    async def build_messages(self, request: ChatRequest) -> list[Message]:
+    async def prepare(self, request: ChatRequest) -> PreparedChat:
         self.build_requests.append(request)
         messages: list[Message] = []
         if request.system_prompt is not None:
             messages.append(Message(role="system", content=request.system_prompt))
         messages.append(Message(role="user", content=request.user_prompt))
-        return messages
+        return PreparedChat(messages=tuple(messages))
 
     async def chat_messages(
         self,
@@ -87,6 +92,22 @@ class FailingToolExecutor(RecordingToolExecutor):
     async def execute(self, call: ToolCall) -> ToolResult:
         self.calls.append(call)
         raise self.error
+
+
+class SearchEvidenceToolExecutor(RecordingToolExecutor):
+    """Return Web Search evidence while recording calls."""
+
+    async def execute(self, call: ToolCall) -> ToolResult:
+        self.calls.append(call)
+        source = WebSearchResult(
+            title=f"Source {len(self.calls)}",
+            url=f"https://example.test/{len(self.calls)}",
+            snippet="Public summary",
+        )
+        return ToolResult(
+            content='{"results":[]}',
+            web_search=WebSearchEvidence(performed=True, sources=(source,)),
+        )
 
 
 class CountingSessionStore(InMemorySessionStore):
@@ -293,6 +314,100 @@ def test_loop_converts_tool_error_to_tool_message_and_continues() -> None:
     )
 
 
+def test_loop_enforces_request_local_calculator_call_budget() -> None:
+    calls = tuple(
+        ToolCall(
+            tool_name="calculate",
+            arguments={"expression": "1+1"},
+            call_id=f"call_{index}",
+        )
+        for index in range(4)
+    )
+    chat_service = RecordingChatService(
+        [
+            GenerationResponse(text="", tool_calls=calls),
+            GenerationResponse(text="done"),
+        ]
+    )
+    executor = RecordingToolExecutor()
+
+    result = asyncio.run(AgentLoop(chat_service, executor, ()).run(request()))
+
+    assert executor.calls == list(calls[:3])
+    tool_messages = chat_service.message_calls[1][0][-4:]
+    assert [message.tool_call_id for message in tool_messages] == [
+        "call_0",
+        "call_1",
+        "call_2",
+        "call_3",
+    ]
+    assert tool_messages[-1].content == "Calculator call limit exceeded"
+    assert result.response == "done"
+
+
+def test_loop_enforces_request_local_web_search_budget_and_collects_evidence() -> None:
+    calls = tuple(
+        ToolCall(
+            tool_name="search_public_web",
+            arguments={"query": f"query {index}"},
+            call_id=f"search_{index}",
+        )
+        for index in range(3)
+    )
+    chat_service = RecordingChatService(
+        [
+            GenerationResponse(text="", tool_calls=calls),
+            GenerationResponse(text="done"),
+        ]
+    )
+    executor = SearchEvidenceToolExecutor()
+
+    search_definition = ToolDefinition(
+        name="search_public_web",
+        description="Search public information",
+    )
+    result = asyncio.run(
+        AgentLoop(chat_service, executor, (search_definition,)).run(request())
+    )
+
+    assert executor.calls == list(calls[:2])
+    assert chat_service.message_calls[1][0][-1].content == (
+        "Web search call limit exceeded"
+    )
+    assert result.web_search is not None
+    assert result.web_search.outcome == "matches"
+    assert [source.title for source in result.web_search.sources] == [
+        "Source 1",
+        "Source 2",
+    ]
+    assert chat_service.message_calls[0][1] == (search_definition,)
+    assert chat_service.message_calls[1][1] == ()
+
+
+def test_loop_fails_closed_on_web_search_infrastructure_failure() -> None:
+    call = ToolCall(
+        tool_name="search_public_web",
+        arguments={"query": "current fact"},
+        call_id="search_1",
+    )
+    chat_service = RecordingChatService(
+        [GenerationResponse(text="", tool_calls=(call,))]
+    )
+    executor = FailingToolExecutor(
+        WebSearchToolUnavailableError("sensitive provider detail")
+    )
+
+    with pytest.raises(
+        AgentWebSearchUnavailableError,
+        match="Web search unavailable",
+    ) as captured:
+        asyncio.run(AgentLoop(chat_service, executor, ()).run(request()))
+
+    assert isinstance(captured.value.__cause__, WebSearchToolUnavailableError)
+    assert len(chat_service.message_calls) == 1
+    assert executor.calls == [call]
+
+
 def test_loop_rejects_missing_call_id_without_execution() -> None:
     call = ToolCall(tool_name="search", arguments={})
     chat_service = RecordingChatService(
@@ -306,8 +421,7 @@ def test_loop_rejects_missing_call_id_without_execution() -> None:
         asyncio.run(agent.run(request()))
 
     assert executor.calls == []
-    assert agent._state_machine.state.phase is AgentPhase.FAILED
-    assert agent._state_machine.state.iteration == 1
+    assert not hasattr(agent, "_state_machine")
 
 
 def test_loop_enforces_maximum_provider_calls() -> None:
@@ -327,8 +441,7 @@ def test_loop_enforces_maximum_provider_calls() -> None:
         asyncio.run(agent.run(request()))
 
     assert len(chat_service.message_calls) == 1
-    assert agent._state_machine.state.phase is AgentPhase.FAILED
-    assert agent._state_machine.state.iteration == 1
+    assert not hasattr(agent, "_state_machine")
 
 
 def test_loop_rejects_non_positive_max_iterations() -> None:
@@ -430,5 +543,180 @@ def test_loop_converts_session_errors_and_preserves_cause(
         asyncio.run(agent.run(request()))
 
     assert isinstance(captured.value.__cause__, SessionError)
-    assert agent._state_machine.state.phase is AgentPhase.FAILED
+    assert not hasattr(agent, "_state_machine")
     assert service.close_count == 0
+
+
+def test_overlapping_tool_runs_keep_execution_state_and_results_isolated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    machines: list[AgentStateMachine] = []
+
+    class RecordingStateMachine(AgentStateMachine):
+        """Retain created machines for deterministic isolation assertions."""
+
+        def __init__(self, initial_state: AgentExecutionState) -> None:
+            super().__init__(initial_state)
+            machines.append(self)
+
+    class OverlappingChatService(ChatService):
+        """Pause both first provider calls until the test releases each one."""
+
+        def __init__(self) -> None:
+            self.started = 0
+            self.both_started = asyncio.Event()
+            self.release = {
+                "question-a": asyncio.Event(),
+                "question-b": asyncio.Event(),
+            }
+            self.call_count = {"question-a": 0, "question-b": 0}
+
+        async def prepare(self, request: ChatRequest) -> PreparedChat:
+            return PreparedChat(
+                messages=(Message(role="user", content=request.user_prompt),)
+            )
+
+        async def chat_messages(
+            self,
+            messages: list[Message],
+            *,
+            tools: tuple[ToolDefinition, ...] = (),
+        ) -> GenerationResponse:
+            question = messages[0].content
+            self.call_count[question] += 1
+            if self.call_count[question] == 1:
+                self.started += 1
+                if self.started == 2:
+                    self.both_started.set()
+                await self.release[question].wait()
+                return GenerationResponse(
+                    text="",
+                    tool_calls=(
+                        ToolCall(
+                            tool_name=question,
+                            arguments={},
+                            call_id=f"call-{question[-1]}",
+                        ),
+                    ),
+                )
+            return GenerationResponse(text=f"answer-{question[-1]}")
+
+    async def exercise() -> tuple[AgentResult, AgentResult]:
+        service = OverlappingChatService()
+        agent = AgentLoop(service, RecordingToolExecutor(), ())
+        first = asyncio.create_task(agent.run(ChatRequest(user_prompt="question-a")))
+        second = asyncio.create_task(agent.run(ChatRequest(user_prompt="question-b")))
+        await service.both_started.wait()
+        service.release["question-b"].set()
+        second_result = await second
+        service.release["question-a"].set()
+        first_result = await first
+        return first_result, second_result
+
+    monkeypatch.setattr("app.agents.loop.AgentStateMachine", RecordingStateMachine)
+    first_result, second_result = asyncio.run(exercise())
+
+    assert len(machines) == 2
+    assert machines[0] is not machines[1]
+    assert first_result.response == "answer-a"
+    assert second_result.response == "answer-b"
+    assert first_result.final_state.iteration == 2
+    assert second_result.final_state.iteration == 2
+    assert first_result.final_state.phase is AgentPhase.FINISHED
+    assert second_result.final_state.phase is AgentPhase.FINISHED
+    assert (
+        Message(
+            role="tool",
+            content="result-question-a",
+            tool_call_id="call-a",
+        )
+        in first_result.messages
+    )
+    assert (
+        Message(
+            role="tool",
+            content="result-question-b",
+            tool_call_id="call-b",
+        )
+        in second_result.messages
+    )
+    assert all(
+        message.content != "result-question-b" for message in first_result.messages
+    )
+    assert all(
+        message.content != "result-question-a" for message in second_result.messages
+    )
+
+
+def test_overlapping_failure_cannot_fail_or_finish_another_execution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    machines: list[AgentStateMachine] = []
+
+    class RecordingStateMachine(AgentStateMachine):
+        """Retain created machines for terminal-state isolation assertions."""
+
+        def __init__(self, initial_state: AgentExecutionState) -> None:
+            super().__init__(initial_state)
+            machines.append(self)
+
+    class OverlappingChatService(ChatService):
+        """Fail one provider call while a second call remains suspended."""
+
+        def __init__(self) -> None:
+            self.started = 0
+            self.both_started = asyncio.Event()
+            self.release = {
+                "question-a": asyncio.Event(),
+                "question-b": asyncio.Event(),
+            }
+
+        async def prepare(self, request: ChatRequest) -> PreparedChat:
+            return PreparedChat(
+                messages=(Message(role="user", content=request.user_prompt),)
+            )
+
+        async def chat_messages(
+            self,
+            messages: list[Message],
+            *,
+            tools: tuple[ToolDefinition, ...] = (),
+        ) -> GenerationResponse:
+            question = messages[0].content
+            self.started += 1
+            if self.started == 2:
+                self.both_started.set()
+            await self.release[question].wait()
+            if question == "question-a":
+                raise ChatServiceError("expected failure")
+            return GenerationResponse(text="answer-b")
+
+    async def exercise() -> tuple[AgentLoopError, AgentResult]:
+        service = OverlappingChatService()
+        agent = AgentLoop(service, RecordingToolExecutor(), ())
+        first = asyncio.create_task(agent.run(ChatRequest(user_prompt="question-a")))
+        second = asyncio.create_task(agent.run(ChatRequest(user_prompt="question-b")))
+        await service.both_started.wait()
+        service.release["question-a"].set()
+        try:
+            await first
+        except AgentLoopError as error:
+            first_error = error
+        else:
+            raise AssertionError("the first execution must fail")
+        assert not second.done()
+        service.release["question-b"].set()
+        return first_error, await second
+
+    monkeypatch.setattr("app.agents.loop.AgentStateMachine", RecordingStateMachine)
+    first_error, second_result = asyncio.run(exercise())
+
+    assert str(first_error) == "Agent chat failed"
+    assert len(machines) == 2
+    states = {machine.state.messages[0].content: machine.state for machine in machines}
+    assert states["question-a"].phase is AgentPhase.FAILED
+    assert states["question-a"].iteration == 0
+    assert states["question-b"].phase is AgentPhase.FINISHED
+    assert states["question-b"].iteration == 1
+    assert second_result.response == "answer-b"
+    assert second_result.final_state is states["question-b"]

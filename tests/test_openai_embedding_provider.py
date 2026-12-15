@@ -10,6 +10,7 @@ from app.embeddings import (
     EmbeddingProvider,
     EmbeddingProviderConfig,
     EmbeddingRequest,
+    EmbeddingTransportError,
     OpenAIEmbeddingProvider,
 )
 
@@ -99,18 +100,22 @@ async def test_embed_constructs_request_and_preserves_order(
 
 
 @pytest.mark.anyio
-async def test_embed_converts_http_error(
+@pytest.mark.parametrize(("status", "retryable"), [(400, False), (503, True)])
+async def test_embed_classifies_http_error(
     provider_config: EmbeddingProviderConfig,
+    status: int,
+    retryable: bool,
 ) -> None:
     provider = create_provider(
         provider_config,
-        lambda request: httpx.Response(500, request=request),
+        lambda request: httpx.Response(status, request=request),
     )
     try:
-        with pytest.raises(EmbeddingError, match="HTTP error"):
+        with pytest.raises(EmbeddingTransportError, match="HTTP error") as captured:
             await provider.embed(EmbeddingRequest(texts=["text"]))
     finally:
         await provider.close()
+    assert captured.value.retryable is retryable
 
 
 @pytest.mark.anyio
@@ -211,6 +216,30 @@ async def test_embed_rejects_non_numeric_embedding(
     try:
         with pytest.raises(EmbeddingError, match="invalid response"):
             await provider.embed(EmbeddingRequest(texts=["text"]))
+    finally:
+        await provider.close()
+
+
+@pytest.mark.anyio
+async def test_embed_rejects_dimension_change_within_batch(
+    provider_config: EmbeddingProviderConfig,
+) -> None:
+    provider = create_provider(
+        provider_config,
+        lambda request: httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"embedding": [1.0]},
+                    {"embedding": [1.0, 2.0]},
+                ]
+            },
+            request=request,
+        ),
+    )
+    try:
+        with pytest.raises(EmbeddingError, match="invalid response"):
+            await provider.embed(EmbeddingRequest(texts=["one", "two"]))
     finally:
         await provider.close()
 

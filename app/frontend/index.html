@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>OpenAgent · AI 工作空间</title>
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <main class="app-shell">
+      <aside id="sidebar" class="sidebar" aria-label="Conversation list">
+        <div class="brand-lockup">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <div>
+            <strong>OpenAgent</strong>
+            <span>AI 工作空间</span>
+          </div>
+          <button id="sidebar-close" class="icon-button mobile-only" type="button" aria-label="Close sidebar">×</button>
+        </div>
+
+        <button id="new-chat" class="new-chat" type="button">
+          <span aria-hidden="true">＋</span>
+          开启新对话
+        </button>
+
+        <p class="section-label">本页对话</p>
+        <nav id="draft-list" class="draft-list" aria-label="Temporary conversations on this page"></nav>
+
+        <div class="sidebar-footer">
+          <button class="panel-trigger" type="button" data-panel="knowledge-panel"><span aria-hidden="true">◇</span><span>知识库</span></button>
+          <button class="panel-trigger" type="button" data-panel="settings-panel"><span aria-hidden="true">⚙</span><span>偏好与设置</span></button>
+          <button class="panel-trigger" type="button" data-panel="diagnostics-panel"><span aria-hidden="true">⌘</span><span>连接状态</span></button>
+          <p>对话仅保留在当前页面，刷新或关闭后清空。</p>
+        </div>
+      </aside>
+      <button id="sidebar-scrim" class="sidebar-scrim" type="button" aria-label="Close sidebar" hidden></button>
+
+      <section class="workspace">
+        <header class="workspace-header">
+          <div class="header-title">
+            <button id="sidebar-toggle" class="icon-button" type="button" aria-label="Open or collapse sidebar" aria-expanded="true">☰</button>
+            <div>
+              <h1 id="workspace-title">新对话</h1>
+              <span id="conversation-note">让想法更清晰，让工作更有序</span>
+            </div>
+          </div>
+          <div class="header-actions">
+            <label class="retrieval-switch" for="knowledge-toggle" title="Search the knowledge base for this question"><input id="knowledge-toggle" type="checkbox"><span>知识库检索</span></label>
+            <span id="connection-status" class="status-pill">待解锁</span>
+          </div>
+        </header>
+
+        <section id="login-view" class="login-view" aria-labelledby="login-title">
+          <div class="login-card">
+            <span class="brand-mark brand-mark-large" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <p class="eyebrow">PRIVATE WORKSPACE</p>
+            <h2 id="login-title">欢迎回到 OpenAgent</h2>
+            <p class="supporting-text">
+              输入访问凭据，开始与你的 AI 工作伙伴对话。
+            </p>
+            <form id="authentication-form" class="stacked-form">
+              <label for="authentication-credential">访问凭据</label>
+              <input
+                id="authentication-credential"
+                name="credential"
+                type="password"
+                placeholder="输入本机访问凭据"
+                autocomplete="off"
+                required
+              >
+              <button id="authentication-submit" class="primary-button" type="submit">解锁工作空间 →</button>
+            </form>
+            <p id="authentication-message" class="form-message" aria-live="polite"></p>
+          </div>
+        </section>
+
+        <section id="chat-view" class="chat-view" aria-label="Conversation" hidden>
+          <div id="message-list" class="message-list" aria-live="polite"></div>
+          <div id="empty-chat" class="empty-chat">
+            <span class="brand-mark brand-mark-large" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <p class="welcome-kicker">OPENAGENT / AI ASSISTANT</p><h2>你好，今天一起<em>解决点什么？</em></h2>
+            <p>梳理思路、分析问题，或从知识库中寻找答案。<br>从一个问题开始，把想法变成下一步行动。</p>
+            <div class="suggestion-grid" aria-label="Prompt suggestions">
+              <button class="suggestion" type="button" data-prompt="请帮我梳理一个项目的核心能力。先询问你需要的背景信息，再整理关键功能与下一步行动。"><span class="suggestion-icon" aria-hidden="true">▦</span><strong>梳理项目思路</strong><span>从目标到行动，理清关键步骤</span><b aria-hidden="true">↗</b></button>
+              <button class="suggestion" type="button" data-prompt="请根据知识库回答问题，并标明依据；如果没有检索到资料，请明确说明。"><span class="suggestion-icon" aria-hidden="true">◇</span><strong>查找知识依据</strong><span>开启知识库检索后查阅资料</span><b aria-hidden="true">↗</b></button>
+              <button class="suggestion" type="button" data-prompt="请帮我分析一个技术问题。先确认现象与约束，再给出排查方向和可执行的验证步骤。"><span class="suggestion-icon" aria-hidden="true">⌁</span><strong>分析技术问题</strong><span>拆解现象，找到验证方向</span><b aria-hidden="true">↗</b></button>
+            </div>
+          </div>
+
+          <div class="composer-wrap">
+            <form id="agent-form" class="composer">
+              <label class="sr-only" for="agent-input">Message</label>
+              <textarea id="agent-input" name="input" rows="1" maxlength="20000" placeholder="输入你的问题，让我们一起想清楚…" autocomplete="off" required></textarea>
+              <div class="composer-footer">
+                <span id="retrieval-indicator" class="composer-mode">普通对话</span>
+                <button id="agent-submit" class="send-button" type="submit" aria-label="Send message">↑</button>
+              </div>
+            </form>
+            <p id="request-message" class="request-message" aria-live="polite"></p>
+            <p class="disclaimer">Enter 发送 · Shift + Enter 换行 · 重要信息请核实</p>
+          </div>
+        </section>
+
+        <section id="knowledge-panel" class="side-panel" hidden aria-labelledby="knowledge-title">
+          <div class="panel-heading">
+            <div><p class="eyebrow">KNOWLEDGE</p><h2 id="knowledge-title">知识库</h2></div>
+            <button class="panel-close icon-button" type="button" aria-label="Close knowledge">×</button>
+          </div>
+          <p class="supporting-text">上传文本资料后，可在对话中开启知识库检索。</p>
+          <div id="knowledge-status" class="knowledge-status" aria-live="polite">正在检查…</div>
+          <form id="knowledge-form" class="upload-card">
+            <label for="knowledge-file">选择 .txt 文本资料</label>
+            <input id="knowledge-file" name="file" type="file" accept=".txt,text/plain" required>
+            <button id="knowledge-submit" class="primary-button" type="submit">上传并建立索引</button>
+          </form>
+          <div class="document-heading"><h3>已索引资料</h3><button id="knowledge-refresh" class="text-button" type="button">刷新</button></div>
+          <div id="knowledge-documents" class="document-list"></div>
+          <p id="knowledge-message" class="form-message" aria-live="polite"></p>
+        </section>
+
+        <section id="settings-panel" class="side-panel" hidden aria-labelledby="settings-title">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">当前配置</p>
+              <h2 id="settings-title">偏好与设置</h2>
+            </div>
+            <button class="panel-close" type="button" aria-label="Close settings">关闭</button>
+          </div>
+          <dl id="settings-content" class="detail-list"></dl>
+        </section>
+
+        <section id="diagnostics-panel" class="side-panel" hidden aria-labelledby="diagnostics-title">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">连接与请求信息</p>
+              <h2 id="diagnostics-title">连接状态</h2>
+            </div>
+            <button class="panel-close" type="button" aria-label="Close diagnostics">关闭</button>
+          </div>
+          <dl id="diagnostics-content" class="detail-list"></dl>
+        </section>
+      </section>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

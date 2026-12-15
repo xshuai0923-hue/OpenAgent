@@ -4,7 +4,10 @@ from dataclasses import dataclass
 
 from app.agents.exceptions import AgentLoopError
 from app.agents.state import AgentPhase
+from app.prompts.models import PromptResolution
 from app.providers.models import Message
+from app.rag.context import RagContext
+from app.search.models import WebSearchEvidence
 
 
 @dataclass(frozen=True)
@@ -23,6 +26,9 @@ class AgentResult:
     response: str
     messages: tuple[Message, ...]
     final_state: AgentExecutionState
+    rag_context: RagContext | None = None
+    prompt_resolution: PromptResolution | None = None
+    web_search: WebSearchEvidence | None = None
 
     def __post_init__(self) -> None:
         """Reject empty responses and isolate the message tuple."""

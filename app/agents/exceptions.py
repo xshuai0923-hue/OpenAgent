@@ -9,3 +9,7 @@ class AgentLoopError(ApplicationError):
 
 class AgentStateError(AgentLoopError):
     """Raised when an agent state transition is not allowed."""
+
+
+class AgentWebSearchUnavailableError(AgentLoopError):
+    """Raised when an explicitly requested Web Search cannot be completed."""

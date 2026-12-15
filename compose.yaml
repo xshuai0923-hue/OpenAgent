@@ -1,6 +1,15 @@
 services:
   api:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      OPENAGENT_DATA_DIR: /var/lib/openagent
+    volumes:
+      - openagent-data:/var/lib/openagent
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
@@ -13,5 +22,14 @@ services:
           urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)
       interval: 10s
       timeout: 3s
-      retries: 3
-      start_period: 5s
+      retries: 5
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      replicas: 1
+
+volumes:
+  openagent-data:

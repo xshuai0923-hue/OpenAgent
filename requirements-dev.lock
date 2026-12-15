@@ -99,6 +99,8 @@ python-discovery==1.5.0
     # via virtualenv
 python-dotenv==1.2.2
     # via uvicorn
+python-multipart==0.0.32
+    # via aos (pyproject.toml)
 pyyaml==6.0.3
     # via
     #   pre-commit
@@ -133,4 +135,3 @@ wheel==0.47.0
 # The following packages are considered to be unsafe in a requirements file:
 # pip
 # setuptools
-

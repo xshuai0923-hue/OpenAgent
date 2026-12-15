@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from app.search.models import WebSearchEvidence
 from app.tools.exceptions import ToolError
 
 
@@ -64,6 +65,7 @@ class ToolResult:
     """Contain the textual result returned by a tool."""
 
     content: str
+    web_search: WebSearchEvidence | None = None
 
     def __post_init__(self) -> None:
         """Reject empty tool result content."""

@@ -10,6 +10,7 @@ from app.providers.models import (
     GenerationResponse,
     Message,
     ProviderConfig,
+    _NoCredentialProviderConfig,
 )
 from app.tools import ToolCall, ToolDefinition
 
@@ -111,6 +112,65 @@ def test_provider_config_hides_api_key_from_repr() -> None:
     )
 
     assert "secret" not in repr(config)
+
+
+def test_no_credential_provider_config_has_explicit_capability() -> None:
+    config = _NoCredentialProviderConfig(
+        base_url="http://127.0.0.1:11434/v1",
+        model="local-model",
+        timeout=30,
+        tool_capability="unsupported",
+    )
+
+    assert config.base_url == "http://127.0.0.1:11434/v1"
+    assert config.model == "local-model"
+    assert config.timeout == 30
+    assert config.tool_capability == "unsupported"
+    assert not hasattr(config, "api_key")
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"base_url": "", "model": "model", "timeout": 30},
+        {"base_url": "not-a-url", "model": "model", "timeout": 30},
+        {"base_url": "http://localhost:11434/v1", "model": "", "timeout": 30},
+        {"base_url": "http://localhost:11434/v1", "model": "model", "timeout": 0},
+        {
+            "base_url": "http://localhost:11434/v1",
+            "model": "model",
+            "timeout": True,
+        },
+        {
+            "base_url": "http://localhost:11434/v1",
+            "model": "model",
+            "timeout": float("nan"),
+        },
+        {
+            "base_url": "http://localhost:11434/v1",
+            "model": "model",
+            "timeout": float("inf"),
+        },
+    ],
+)
+def test_no_credential_provider_config_rejects_invalid_input(
+    kwargs: dict[str, object],
+) -> None:
+    with pytest.raises(ProviderError):
+        _NoCredentialProviderConfig(
+            **kwargs,  # type: ignore[arg-type]
+            tool_capability="unsupported",
+        )
+
+
+def test_no_credential_provider_config_rejects_invalid_capability() -> None:
+    with pytest.raises(ProviderError, match="capability"):
+        _NoCredentialProviderConfig(
+            base_url="http://localhost:11434/v1",
+            model="model",
+            timeout=30,
+            tool_capability="unknown",  # type: ignore[arg-type]
+        )
 
 
 def test_generation_request_defaults() -> None:

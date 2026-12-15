@@ -5,6 +5,7 @@ from dataclasses import FrozenInstanceError
 import pytest
 
 from app.chat import ChatRequest, ChatServiceError
+from app.prompts import RuntimePromptRequest
 from app.retrievers import RetrievalRequest
 from app.tools import ToolDefinition
 
@@ -21,6 +22,14 @@ def test_chat_request_preserves_values() -> None:
     assert request.system_prompt == "system prompt"
     assert request.retrieval_request is retrieval_request
     assert request.tools == ()
+
+
+def test_chat_request_preserves_runtime_prompt_request() -> None:
+    prompt_request = RuntimePromptRequest(prompt_id="prompt-id")
+
+    request = ChatRequest(user_prompt="question", prompt_request=prompt_request)
+
+    assert request.prompt_request is prompt_request
 
 
 def test_chat_request_defensively_copies_tools() -> None:

@@ -7,3 +7,6 @@
 __pycache__
 *.py[cod]
 tests
+.env
+.env.*
+!.env.example

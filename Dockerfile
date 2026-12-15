@@ -5,7 +5,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN addgroup --system aos && adduser --system --ingroup aos aos
+RUN addgroup --system aos && adduser --system --ingroup aos aos \
+    && mkdir -p /var/lib/openagent \
+    && chown aos:aos /var/lib/openagent
 
 COPY requirements.lock ./
 COPY app ./app

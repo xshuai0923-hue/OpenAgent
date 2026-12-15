@@ -13,6 +13,15 @@ class VectorStore(ABC):
         """Persist vector records in the store."""
         raise NotImplementedError
 
+    async def validate_search(self) -> None:
+        """Validate index availability before query Embedding work.
+
+        Stores without index generations remain immediately available. Persistent
+        adapters may override this additive hook to enforce fingerprint and
+        rebuild precedence without exposing backend details to Retrievers.
+        """
+        return None
+
     @abstractmethod
     async def search(
         self,

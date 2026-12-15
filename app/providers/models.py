@@ -1,5 +1,6 @@
 """Provider-independent generation data models."""
 
+import math
 from dataclasses import dataclass, field
 from typing import Literal
 from urllib.parse import urlparse
@@ -8,6 +9,7 @@ from app.providers.exceptions import ProviderError
 from app.tools.models import ToolCall, ToolDefinition
 
 MessageRole = Literal["system", "user", "assistant", "tool"]
+_ToolCapability = Literal["supported", "unsupported"]
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,35 @@ class ProviderConfig:
             raise ProviderError("Provider model must not be empty")
         if self.timeout <= 0:
             raise ProviderError("Provider timeout must be greater than zero")
+
+
+@dataclass(frozen=True)
+class _NoCredentialProviderConfig:
+    """Contain validated construction input for a no-credential Provider."""
+
+    base_url: str
+    model: str
+    timeout: float
+    tool_capability: _ToolCapability
+
+    def __post_init__(self) -> None:
+        """Reject invalid transport input and ambiguous capabilities."""
+        if not self.base_url.strip():
+            raise ProviderError("Provider base URL must not be empty")
+        parsed_base_url = urlparse(self.base_url)
+        if (
+            parsed_base_url.scheme not in {"http", "https"}
+            or not parsed_base_url.netloc
+        ):
+            raise ProviderError("Provider base URL must be a valid HTTP URL")
+        if not self.model.strip():
+            raise ProviderError("Provider model must not be empty")
+        if not isinstance(self.timeout, (int, float)) or isinstance(self.timeout, bool):
+            raise ProviderError("Provider timeout must be a finite positive number")
+        if not math.isfinite(self.timeout) or self.timeout <= 0:
+            raise ProviderError("Provider timeout must be a finite positive number")
+        if self.tool_capability not in {"supported", "unsupported"}:
+            raise ProviderError("Provider tool capability is invalid")
 
 
 @dataclass(frozen=True)

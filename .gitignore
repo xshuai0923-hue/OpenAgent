@@ -8,3 +8,6 @@ __pycache__/
 htmlcov/
 .idea/
 .vscode/
+.env
+.env.*
+!.env.example
