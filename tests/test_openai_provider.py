@@ -14,7 +14,7 @@ from app.providers import (
     ProviderError,
 )
 from app.providers.models import Message
-from app.tools import ToolCall, ToolDefinition
+from app.tools import ToolCall, ToolDefinition, ToolParameter
 
 
 @pytest.fixture
@@ -173,6 +173,46 @@ async def test_generate_maps_tool_result_message(
         await provider.close()
 
     assert response == GenerationResponse(text="done")
+
+
+@pytest.mark.anyio
+async def test_generate_includes_required_and_optional_tool_parameters(
+    provider_config: ProviderConfig,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        payload = json.loads(request.content)
+        parameters = payload["tools"][0]["function"]["parameters"]
+        assert parameters == {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query"},
+                "category": {"type": "string", "description": "Filter category"},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        }
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    provider = create_provider(provider_config, handler)
+    tool = ToolDefinition(
+        name="search",
+        description="Search documents",
+        parameters=(
+            ToolParameter("query", "Search query"),
+            ToolParameter("category", "Filter category", required=False),
+        ),
+    )
+    try:
+        response = await provider.generate(
+            GenerationRequest(
+                messages=[Message(role="user", content="hello")], tools=(tool,)
+            )
+        )
+    finally:
+        await provider.close()
+    assert response.text == "ok"
 
 
 @pytest.mark.anyio

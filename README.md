@@ -53,6 +53,24 @@ accepts only decimal literals, parentheses, and `+`, `-`, `*`, or `/`.
 not capable, the request returns `503 tools_unavailable` without calling the
 model or silently retrying as ordinary generation.
 
+## Project blockers demo
+
+From the checkout, run the synthetic project through the existing Agent loop:
+
+```sh
+python -m examples.project_blockers_demo
+python -m examples.project_blockers_demo --scenario invalid_date
+python -m examples.project_blockers_demo --scenario empty
+python -m examples.project_blockers_demo --scenario timeout
+```
+
+The output shows the tool arguments, correlated tool result, and final answer.
+The host selects the project, and the tool accepts only the two dates. The
+default run uses a local model fixture. The demo is separate from the HTTP app
+and uses synthetic tasks. With `OPENAI_API_KEY` set, pass `--live` to send the
+synthetic success case to OpenAI. Set `OPENAGENT_DEMO_MODEL` to select another
+tool-capable model for the demo.
+
 ## Provider profiles
 
 Provider selection is explicit and fixed for the application lifetime. The

@@ -54,8 +54,18 @@ class OpenAIProvider(BaseProvider):
                         "description": definition.description,
                         "parameters": {
                             "type": "object",
-                            "properties": {},
-                            "required": [],
+                            "properties": {
+                                parameter.name: {
+                                    "type": "string",
+                                    "description": parameter.description,
+                                }
+                                for parameter in definition.parameters
+                            },
+                            "required": [
+                                parameter.name
+                                for parameter in definition.parameters
+                                if parameter.required
+                            ],
                             "additionalProperties": False,
                         },
                     },
