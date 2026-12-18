@@ -18,6 +18,23 @@ docker compose ps
 docker compose down
 ```
 
+## OpenAI model selection
+
+Set `OPENAGENT_PROVIDER=openai`, `OPENAI_API_KEY`, and
+`OPENAGENT_OPENAI_MODEL` before starting the service. The example environment
+file selects `gpt-4.1-mini`; select an ID your API project can use. The normal
+Uvicorn process reads environment variables. Compose forwards the optional
+`.env` file to its container, so the same model setting applies there.
+
+The Java risk-report integration reads its configured OpenAgent directory's
+`.env` and overlays process environment variables before using this loader.
+A process setting therefore takes precedence over that file. Restart the
+service after changing the model.
+
+If the variable is absent, existing installations retain `gpt-5-mini`.
+Set a model explicitly when migrating those installations. The configured
+model must support the existing Chat Completions request fields.
+
 ## Bounded tools
 
 Tools default off. The only approved profile is

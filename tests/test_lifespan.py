@@ -178,6 +178,40 @@ async def test_lifespan_sets_settings_and_logs_startup_and_shutdown(
 
 
 @pytest.mark.anyio
+async def test_lifespan_uses_model_from_deployment_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = _ProviderProbe()
+    configs: list[ProviderConfig] = []
+
+    def create_provider(config: ProviderConfig) -> _ProviderProbe:
+        configs.append(config)
+        return provider
+
+    for key in (
+        "OPENAGENT_AUTH_ENABLED",
+        "OPENAGENT_TOOLS_ENABLED",
+        "OPENAGENT_WEB_SEARCH_ENABLED",
+        "OPENAGENT_KNOWLEDGE_ENABLED",
+        "OPENAGENT_PROMPTS_ENABLED",
+    ):
+        monkeypatch.setenv(key, "false")
+    monkeypatch.setenv("OPENAGENT_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-lifespan-credential")
+    monkeypatch.setenv("OPENAGENT_OPENAI_MODEL", " selected-model-snapshot ")
+    monkeypatch.setattr(lifespan_module, "OpenAIProvider", create_provider)
+
+    async with app.router.lifespan_context(app):
+        assert len(configs) == 1
+        assert configs[0].model == "selected-model-snapshot"
+        assert configs[0].base_url == "https://api.openai.com/v1"
+        assert app.state._runtime._chat_service._provider is provider
+
+    assert provider.close_calls == 1
+    assert not hasattr(app.state, "_runtime")
+
+
+@pytest.mark.anyio
 async def test_lifespan_composes_no_credential_ollama_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

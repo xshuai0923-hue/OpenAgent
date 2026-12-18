@@ -23,6 +23,7 @@ Start the API locally:
 ```bash
 export OPENAGENT_PROVIDER=openai
 export OPENAI_API_KEY=<provider-credential>
+export OPENAGENT_OPENAI_MODEL=gpt-4.1-mini
 uvicorn app.main:app --reload
 ```
 
@@ -93,9 +94,24 @@ different Provider. Tools remain unsupported except for the separately
 validated Zhipu `glm-5.3` profile described above. The calculator is an
 optional member of that server-owned profile and remains disabled by default.
 
-The hosted OpenAI profile preserves the existing fixed endpoint, model, and
-30-second timeout and requires `OPENAI_API_KEY`. Missing or empty credentials
-fail startup.
+The hosted OpenAI profile uses `OPENAGENT_OPENAI_MODEL` to select the model
+and requires `OPENAI_API_KEY`. Set the model to an ID available to your
+OpenAI project and restart the service. For example:
+
+```bash
+export OPENAGENT_PROVIDER=openai
+export OPENAI_API_KEY=<provider-credential>
+export OPENAGENT_OPENAI_MODEL=gpt-4.1-mini
+```
+
+The endpoint is `https://api.openai.com/v1` with a 30-second timeout.
+Missing model configuration retains the legacy `gpt-5-mini` value for existing
+installations. New installations should set the model explicitly, as shown in
+`.env.example`. Explicit empty values and model IDs containing whitespace or
+control characters fail startup with a configuration error. The selected model
+must accept this application's Chat Completions parameters, including
+`temperature` and `max_tokens`. Provider access and quota are checked by the
+actual inference request.
 
 The host-local Ollama profile uses the tested non-streaming OpenAI-compatible
 generation subset. Start and manage Ollama separately, ensure the selected model

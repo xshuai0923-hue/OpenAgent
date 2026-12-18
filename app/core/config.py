@@ -20,6 +20,7 @@ LOG_LEVEL = "INFO"
 _OPENAI_API_KEY = "OPENAI_API_KEY"
 _OPENAI_BASE_URL = "https://api.openai.com/v1"
 _OPENAI_MODEL = "gpt-5-mini"
+_OPENAI_MODEL_INPUT = "OPENAGENT_OPENAI_MODEL"
 _OPENAI_TIMEOUT = 30.0
 _HOSTED_PROVIDER_TIMEOUT = 30.0
 _DEEPSEEK_API_KEY = "DEEPSEEK_API_KEY"
@@ -327,11 +328,20 @@ def _load_provider_deployment_input(
             "Missing required provider credential input: OPENAI_API_KEY"
         )
 
+    raw_model = source.get(_OPENAI_MODEL_INPUT, _OPENAI_MODEL)
+    model = raw_model.strip()
+    if (
+        not model
+        or any(character.isspace() for character in model)
+        or any(ord(character) < 32 or ord(character) == 127 for character in raw_model)
+    ):
+        raise ConfigurationError("Invalid provider input: OPENAGENT_OPENAI_MODEL")
+
     return _OpenAIProviderDeploymentInput(
         provider="openai",
         api_key=api_key,
         base_url=_OPENAI_BASE_URL,
-        model=_OPENAI_MODEL,
+        model=model,
         timeout=_OPENAI_TIMEOUT,
     )
 

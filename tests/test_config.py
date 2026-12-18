@@ -198,6 +198,68 @@ def test_openai_profile_ignores_ollama_only_inputs() -> None:
     assert provider_input.provider == "openai"
 
 
+def test_openai_profile_uses_configured_model() -> None:
+    provider_input = _load_provider_deployment_input(
+        {
+            "OPENAGENT_PROVIDER": "openai",
+            "OPENAI_API_KEY": "credential-value",
+            "OPENAGENT_OPENAI_MODEL": "  selected-model-snapshot  ",
+        }
+    )
+
+    assert isinstance(provider_input, _OpenAIProviderDeploymentInput)
+    assert provider_input.model == "selected-model-snapshot"
+    assert provider_input.base_url == "https://api.openai.com/v1"
+    assert provider_input.timeout == 30.0
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "",
+        "   ",
+        "model value",
+        "model\x00value",
+        "model\nvalue",
+        "model\tvalue",
+        "model\x7fvalue",
+        "model\n",
+        "\tmodel",
+    ],
+)
+def test_openai_profile_rejects_invalid_model_without_echoing_input(
+    model: str,
+) -> None:
+    credential = "do-not-include-this-credential"
+    with pytest.raises(ConfigurationError, match="OPENAGENT_OPENAI_MODEL") as failure:
+        _load_provider_deployment_input(
+            {
+                "OPENAGENT_PROVIDER": "openai",
+                "OPENAI_API_KEY": credential,
+                "OPENAGENT_OPENAI_MODEL": model,
+            }
+        )
+
+    assert credential not in str(failure.value)
+    if model.strip():
+        assert model not in str(failure.value)
+
+
+@pytest.mark.parametrize("openai_model", ["", "model\nvalue", "ignored-openai-model"])
+def test_other_provider_ignores_openai_model(openai_model: str) -> None:
+    provider_input = _load_provider_deployment_input(
+        {
+            "OPENAGENT_PROVIDER": "deepseek",
+            "DEEPSEEK_API_KEY": "deepseek-secret",
+            "OPENAGENT_DEEPSEEK_MODEL": "selected-deepseek-model",
+            "OPENAGENT_OPENAI_MODEL": openai_model,
+        }
+    )
+
+    assert provider_input.provider == "deepseek"
+    assert provider_input.model == "selected-deepseek-model"
+
+
 @pytest.mark.parametrize(
     ("selection", "environ", "expected_base_url", "expected_model"),
     [
